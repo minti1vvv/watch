@@ -45,10 +45,12 @@
   .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 8px; display: none; }
   .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .1s; }
   .msg { min-height: 20px; font-size: 14px; margin-top: 8px; }
-  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); }
   #log { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); max-height: 160px; overflow: auto;
          white-space: pre-wrap; background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
   .hint { background: var(--field); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; font-size: 14px; color: var(--muted); }
+  .sync { font-size: 14px; margin-top: 8px; }
+  .sync.same { color: var(--ok); } .sync.diff { color: var(--warn); font-weight: 600; } .sync.unk { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -56,7 +58,7 @@
   <h1>Nanachi Watch</h1>
   <p class="sub">Управление часами по Bluetooth (Web Bluetooth: Chrome на Android или компьютере)</p>
 
-  <section class="card" id="connCard">
+  <section class="card">
     <h2>Подключение</h2>
     <div class="row" style="margin-bottom:10px">
       <span class="status"><span class="dot" id="dot"></span><span id="statusText">Не подключено</span></span>
@@ -65,16 +67,14 @@
       <button class="primary" id="btnConnect">Подключить</button>
       <button id="btnDisconnect" disabled>Отключить</button>
     </div>
-    <p class="hint" style="margin:10px 0 0">На часах: Меню → Bluetooth → NEXT (включить). Потом нажмите «Подключить» и выберите Nanachi-Watch.</p>
+    <p class="hint" style="margin:10px 0 0">На часах: Меню → Bluetooth → NEXT (включить). Потом нажмите «Подключить» и выберите Nanachi-Watch. После подключения сайт сам отправит время и погоду и загрузит заметки с часов.</p>
     <div class="msg" id="connMsg"></div>
   </section>
 
   <section class="card">
     <h2>Время и дата</h2>
-    <div class="row">
-      <button id="btnTime" disabled>Синхронизировать время</button>
-    </div>
-    <p class="muted" style="margin:8px 0 0">Время синхронизируется автоматически после подключения. Часы сохраняют его и после выключения показывают с «~» (примерно), пока не синхронизируете снова.</p>
+    <div class="row"><button id="btnTime" disabled>Синхронизировать время</button></div>
+    <p class="muted" style="margin:8px 0 0">Часы сохраняют время и после выключения показывают его с «~» (примерно), пока вы не синхронизируете снова.</p>
     <div class="msg" id="timeMsg"></div>
   </section>
 
@@ -84,9 +84,8 @@
       <input type="text" id="city" placeholder="Город (например, Schwerin)" autocomplete="off">
       <button id="btnGeo">По GPS</button>
     </div>
-    <div class="row">
-      <button id="btnWeather" disabled>Отправить погоду</button>
-    </div>
+    <div class="row"><button class="primary" id="btnWeather" disabled>Отправить погоду и прогноз</button></div>
+    <p class="muted" style="margin:8px 0 0">На часах: погода сейчас с городом и временем замера на экране часов, в пункте «Погода» прогноз на сегодня и на неделю.</p>
     <div class="msg" id="weatherMsg"></div>
   </section>
 
@@ -98,18 +97,19 @@
       <button class="tab" data-slot="3" aria-pressed="false">Заметка 3</button>
     </div>
     <textarea id="note" placeholder="Текст заметки..." spellcheck="false"></textarea>
-    <div class="row" style="justify-content:space-between; margin:6px 0 10px">
+    <div class="row" style="justify-content:space-between; margin:6px 0 4px">
       <span class="count" id="count">0 / 1600 байт</span>
       <span class="muted">Кириллица занимает 2 байта на букву</span>
     </div>
-    <div class="row">
+    <div class="sync unk" id="syncState">С часами не сверялось</div>
+    <div class="row" style="margin-top:10px">
       <button class="primary" id="btnSend" disabled>Отправить на часы</button>
       <button id="btnLoad" disabled>Загрузить с часов</button>
       <button class="danger" id="btnDel" disabled>Очистить на часах</button>
     </div>
     <div class="bar" id="bar"><i id="barFill"></i></div>
     <div class="msg" id="noteMsg"></div>
-    <p class="muted" style="margin:8px 0 0">Если передача оборвалась, на часах прежний текст остаётся, а в списке заметок появляется «!» и в заметке строка «[не завершена]». Отправьте заметку заново.</p>
+    <p class="muted" style="margin:8px 0 0">При подключении заметки загружаются с часов сами: дописывайте прямо в текст и отправляйте, старое не потеряется. Если передача оборвалась, на часах остаётся прежний текст, а в заметке появляется строка «[не завершена]»: отправьте заново.</p>
   </section>
 
   <section class="card">
@@ -120,6 +120,57 @@
 
 <script>
 "use strict";
+// ============================== ЧИСТЫЕ ФУНКЦИИ (без страницы, проверяются тестами) ==============================
+// ==== PURE ====
+function translit(s) {                       // шрифт часов без умлаутов
+  return String(s).replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue")
+    .replace(/Ä/g, "Ae").replace(/Ö/g, "Oe").replace(/Ü/g, "Ue").replace(/ß/g, "ss");
+}
+function wmoText(c) {                        // слова должны совпадать с теми, по которым часы подбирают значок
+  if (c === 0 || c === 1) return "Ясно";
+  if (c === 2) return "Облачно";
+  if (c === 3) return "Пасмурно";
+  if (c === 45 || c === 48) return "Туман";
+  if (c >= 51 && c <= 57) return "Морось";
+  if (c >= 61 && c <= 67) return "Дождь";
+  if (c >= 71 && c <= 77) return "Снег";
+  if (c >= 80 && c <= 82) return "Ливневый дождь";
+  if (c === 85 || c === 86) return "Снегопад";
+  if (c >= 95) return "Гроза";
+  return "Облачно";
+}
+function fmtTemp(t) {                        // +5 C / -2 C / 0 C (только ASCII: знак градуса в шрифте часов не нарисуется)
+  const r = Math.round(t);
+  return (r > 0 ? "+" : "") + (r === 0 ? 0 : r) + " C";
+}
+function cleanField(s) { return translit(String(s || "")).replace(/[|;\n\r]/g, " ").trim(); }
+function utf8Len(s) { return new TextEncoder().encode(s).length; }
+
+// Из ответа Open-Meteo собирает три команды для часов: WNOW (сейчас), WHRS (ближайшие часы), WDAY (неделя).
+function buildWeatherMessages(j, cityName) {
+  const cur = j.current;
+  const code = cur.weather_code;
+  const obs = String(cur.time).slice(11, 16);                       // "14:30" - время замера
+  const now = "WNOW:" + fmtTemp(cur.temperature_2m) + "|" + wmoText(code) + "|" + code + "|" + cleanField(cityName) + "|" + obs;
+
+  // ближайшие часы: первая отметка не раньше "сейчас", дальше через 3 часа, до 6 точек
+  const ht = j.hourly.time, hv = j.hourly.temperature_2m, hc = j.hourly.weather_code;
+  let i0 = 0;
+  while (i0 < ht.length && ht[i0] < cur.time) i0++;
+  const hrs = [];
+  for (let i = i0; i < ht.length && hrs.length < 6; i += 3) {
+    hrs.push(parseInt(String(ht[i]).slice(11, 13), 10) + "," + Math.round(hv[i]) + "," + hc[i]);
+  }
+  const d = j.daily;
+  const days = [];
+  for (let i = 0; i < d.time.length && i < 7; i++) {
+    days.push(d.time[i] + "," + Math.round(d.temperature_2m_min[i]) + "," + Math.round(d.temperature_2m_max[i]) + "," + d.weather_code[i]);
+  }
+  return { now: now, hrs: "WHRS:" + hrs.join(";"), days: "WDAY:" + days.join(";"), summary: fmtTemp(cur.temperature_2m) + ", " + wmoText(code) };
+}
+// ==== END PURE ====
+
+// ============================== ОСНОВНОЙ КОД ==============================
 const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";   // запись на часы
 const TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";   // уведомления с часов
@@ -135,13 +186,13 @@ let device = null, server = null, rxChar = null, txChar = null;
 let connected = false, userDisconnect = false;
 let sendQueue = Promise.resolve();
 let slot = 1;
-let getState = null;   // { slot, expected, chunks:[], got, timer }
+let getState = null;                       // { slot, expected, chunks, got, timer, resolve, reject }
+const watchText = { 1: null, 2: null, 3: null };   // что сейчас лежит на часах (null - не знаем)
 
 // ----------------------------- журнал и сообщения -----------------------------
 function log(s) {
-  const t = new Date().toLocaleTimeString();
   const el = $("log");
-  el.textContent += "[" + t + "] " + s + "\n";
+  el.textContent += "[" + new Date().toLocaleTimeString() + "] " + s + "\n";
   el.scrollTop = el.scrollHeight;
 }
 function say(id, text, kind) {
@@ -157,8 +208,8 @@ function setConnectedUI(on) {
   connected = on;
   $("btnConnect").disabled = on;
   $("btnDisconnect").disabled = !on;
-  ["btnTime", "btnWeather", "btnSend", "btnLoad", "btnDel"].forEach((id) => { $(id).disabled = !on; });
-  updateCount();
+  ["btnTime", "btnWeather", "btnLoad", "btnDel"].forEach((id) => { $(id).disabled = !on; });
+  refreshNoteUI();
 }
 
 // ----------------------------- отправка на часы -----------------------------
@@ -208,6 +259,7 @@ async function connect() {
     await syncTime(true);
     const saved = loadPlace();
     if (saved) await sendWeather(saved, true);
+    await loadAllNotes();                                   // заметки с часов подтягиваются сами
   } catch (e) {
     log("ошибка подключения: " + e.message);
     setConnectedUI(false);
@@ -218,13 +270,13 @@ async function connect() {
 }
 
 function onDisconnected() {
-  const wasConnected = connected;
+  const was = connected;
   setConnectedUI(false);
   rxChar = txChar = server = null;
   cancelGet("связь оборвалась");
   setStatus("Не подключено", "");
   hideBar();
-  if (wasConnected) {
+  if (was) {
     log(userDisconnect ? "отключено" : "связь потеряна");
     if (!userDisconnect) say("connMsg", "Связь с часами потеряна. Включите Bluetooth на часах и подключитесь снова.", "bad");
   }
@@ -235,12 +287,8 @@ async function disconnect() {
   if (!device) return;
   userDisconnect = true;
   say("connMsg", "");
-  try {
-    if (connected) await sendMessage("BYE:");
-  } catch (_) {}
-  setTimeout(() => {
-    try { if (device && device.gatt.connected) device.gatt.disconnect(); } catch (_) {}
-  }, 3000);
+  try { if (connected) await sendMessage("BYE:"); } catch (_) {}
+  setTimeout(() => { try { if (device && device.gatt.connected) device.gatt.disconnect(); } catch (_) {} }, 3000);
 }
 
 // ----------------------------- время -----------------------------
@@ -253,31 +301,15 @@ async function syncTime(quiet) {
     await sendMessage("TIME:" + s);
     log("время отправлено: " + s);
     if (!quiet) say("timeMsg", "Время синхронизировано: " + s, "ok");
-  } catch (e) {
-    say("timeMsg", "Не удалось отправить время: " + e.message, "bad");
-  }
+  } catch (e) { say("timeMsg", "Не удалось отправить время: " + e.message, "bad"); }
 }
 
 // ----------------------------- погода (Open-Meteo, без ключа) -----------------------------
-const WMO = (c) => {
-  if (c === 0 || c === 1) return "Ясно";
-  if (c === 2) return "Облачно";
-  if (c === 3) return "Пасмурно";
-  if (c === 45 || c === 48) return "Туман";
-  if (c >= 51 && c <= 57) return "Морось";
-  if (c >= 61 && c <= 67) return "Дождь";
-  if (c >= 71 && c <= 77) return "Снег";
-  if (c >= 80 && c <= 82) return "Ливневый дождь";
-  if (c === 85 || c === 86) return "Снегопад";
-  if (c >= 95) return "Гроза";
-  return "Облачно";
-};
 function loadPlace() { try { return JSON.parse(localStorage.getItem("nw_place") || "null"); } catch (_) { return null; } }
 function savePlace(p) { try { localStorage.setItem("nw_place", JSON.stringify(p)); } catch (_) {} }
 
 async function geocode(name) {
-  const url = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name=" + encodeURIComponent(name);
-  const r = await fetch(url);
+  const r = await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name=" + encodeURIComponent(name));
   if (!r.ok) throw new Error("геокодер недоступен");
   const j = await r.json();
   if (!j.results || !j.results.length) throw new Error("город не найден");
@@ -288,40 +320,60 @@ function geolocate() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error("GPS недоступен"));
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, name: "GPS" }),
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
       (e) => reject(new Error("нет доступа к GPS: " + e.message)),
       { timeout: 12000 });
   });
 }
+async function cityByCoords(lat, lon) {      // название места по координатам; если сервис недоступен - общее слово
+  try {
+    const r = await fetch("https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=ru&latitude=" + lat + "&longitude=" + lon);
+    if (!r.ok) throw new Error("нет ответа");
+    const j = await r.json();
+    return j.city || j.locality || j.principalSubdivision || "Мой город";
+  } catch (_) { return "Мой город"; }
+}
 async function sendWeather(place, quiet) {
   try {
-    const url = "https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code&timezone=auto&latitude=" +
-                place.lat + "&longitude=" + place.lon;
+    const url = "https://api.open-meteo.com/v1/forecast?timezone=auto&forecast_days=7" +
+      "&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code" +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min&latitude=" + place.lat + "&longitude=" + place.lon;
     const r = await fetch(url);
     if (!r.ok) throw new Error("сервис погоды недоступен");
-    const j = await r.json();
-    const t = Math.round(j.current.temperature_2m);
-    const temp = (t > 0 ? "+" : "") + t + " C";         // только ASCII: шрифт часов без знака градуса
-    const cond = WMO(j.current.weather_code);
-    await sendMessage("WEAT:" + temp + "|" + cond);
-    log("погода отправлена: " + temp + ", " + cond);
-    if (!quiet) say("weatherMsg", "Отправлено: " + temp + ", " + cond + " (" + place.name + ")", "ok");
-  } catch (e) {
-    say("weatherMsg", "Погода: " + e.message, "bad");
-  }
+    const m = buildWeatherMessages(await r.json(), place.name);
+    await sendMessage(m.now);
+    await sendMessage(m.hrs);
+    await sendMessage(m.days);
+    log("погода отправлена: " + m.summary + " (" + place.name + ")");
+    if (!quiet) say("weatherMsg", "Отправлено: " + m.summary + ", город " + place.name + ", прогноз на сегодня и неделю.", "ok");
+  } catch (e) { say("weatherMsg", "Погода: " + e.message, "bad"); }
 }
 
 // ----------------------------- заметки -----------------------------
 function draftKey(n) { return "nw_draft_" + n; }
 function loadDraft(n) { try { return localStorage.getItem(draftKey(n)) || ""; } catch (_) { return ""; } }
-function saveDraft() { try { localStorage.setItem(draftKey(slot), $("note").value); } catch (_) {} }
-function byteLen(s) { return enc.encode(s).length; }
-function updateCount() {
+function saveDraftFor(n, text) { try { localStorage.setItem(draftKey(n), text); } catch (_) {} }
+function saveDraft() { saveDraftFor(slot, $("note").value); }
+function byteLen(s) { return utf8Len(s); }
+function isDirty(n) {                                   // текст на экране отличается от того, что на часах
+  if (watchText[n] === null) return false;
+  const cur = n === slot ? $("note").value : loadDraft(n);
+  return cur.trim() !== watchText[n].trim();
+}
+function refreshNoteUI() {
   const n = byteLen($("note").value);
   const el = $("count");
   el.textContent = n + " / " + MAX_NOTE_BYTES + " байт";
   el.className = "count" + (n > MAX_NOTE_BYTES ? " over" : "");
   $("btnSend").disabled = !connected || n === 0 || n > MAX_NOTE_BYTES;
+  document.querySelectorAll("#tabs .tab").forEach((b) => {
+    const k = Number(b.dataset.slot);
+    b.textContent = "Заметка " + k + (isDirty(k) ? " •" : "");
+  });
+  const st = $("syncState");
+  if (watchText[slot] === null) { st.textContent = connected ? "С часами не сверялось" : "Нет связи: показан черновик с этого телефона"; st.className = "sync unk"; }
+  else if (isDirty(slot)) { st.textContent = "Есть изменения, на часах пока старый текст: нажмите «Отправить»"; st.className = "sync diff"; }
+  else { st.textContent = "Совпадает с часами"; st.className = "sync same"; }
 }
 function selectSlot(n) {
   saveDraft();
@@ -329,60 +381,34 @@ function selectSlot(n) {
   document.querySelectorAll("#tabs .tab").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.slot) === n)));
   $("note").value = loadDraft(n);
   say("noteMsg", "");
-  updateCount();
+  refreshNoteUI();
 }
 function showBar(f) { $("bar").style.display = "block"; $("barFill").style.width = Math.round(f * 100) + "%"; }
 function hideBar() { $("bar").style.display = "none"; $("barFill").style.width = "0"; }
 
-async function sendNote() {
-  const text = $("note").value.trim();
-  if (!text) return;
-  if (byteLen(text) > MAX_NOTE_BYTES) { say("noteMsg", "Слишком длинно: максимум " + MAX_NOTE_BYTES + " байт.", "bad"); return; }
-  say("noteMsg", "Отправка заметки " + slot + "...");
-  showBar(0);
-  try {
-    await sendMessage("TEXT:" + slot + ":" + text, showBar);
-    log("заметка " + slot + " отправлена (" + byteLen(text) + " байт)");
-    say("noteMsg", "Заметка " + slot + " отправлена.", "ok");
-  } catch (e) {
-    log("передача заметки не завершена: " + e.message);
-    say("noteMsg", "Передача не завершена: " + e.message + ". На часах прежний текст, заметка помечена «!». Отправьте ещё раз.", "bad");
-  }
-  setTimeout(hideBar, 600);
-}
-
-async function deleteNote() {
-  if (!confirm("Очистить заметку " + slot + " на часах?")) return;
-  try {
-    await sendMessage("DEL:" + slot + ":");
-    say("noteMsg", "Заметка " + slot + " очищена на часах.", "ok");
-    log("заметка " + slot + " очищена");
-  } catch (e) { say("noteMsg", "Не удалось: " + e.message, "bad"); }
-}
-
-// Заметка с часов приходит так: сначала "LEN:<байт>", потом куски текста (по 20 байт).
+// Заметка с часов: сначала "LEN:<байт>", потом куски текста (по 20 байт). Возвращает текст.
 function cancelGet(reason) {
   if (!getState) return;
   clearTimeout(getState.timer);
-  const was = getState;
+  const g = getState;
   getState = null;
-  if (reason) say("noteMsg", "Загрузка заметки " + was.slot + " прервана: " + reason, "bad");
   hideBar();
+  g.reject(new Error(reason || "отменено"));
 }
-async function loadNote() {
+function requestNote(n) {
   cancelGet();
-  getState = { slot, expected: -1, chunks: [], got: 0, timer: null };
-  say("noteMsg", "Запрос заметки " + slot + "...");
-  getState.timer = setTimeout(() => cancelGet("нет ответа от часов"), 8000);
-  try { await sendMessage("GET:" + slot + ":"); }
-  catch (e) { cancelGet(e.message); }
+  return new Promise((resolve, reject) => {
+    getState = { slot: n, expected: -1, chunks: [], got: 0, timer: null, resolve, reject };
+    getState.timer = setTimeout(() => cancelGet("нет ответа от часов"), 8000);
+    sendMessage("GET:" + n + ":").catch((e) => cancelGet(e.message));
+  });
 }
 function onNotify(ev) {
-  const u8 = new Uint8Array(ev.target.value.buffer.slice(ev.target.value.byteOffset, ev.target.value.byteOffset + ev.target.value.byteLength));
+  const v = ev.target.value;
+  const u8 = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
   if (!getState) return;
   if (getState.expected < 0) {
-    const head = dec.decode(u8);
-    const m = /^LEN:(\d+)/.exec(head);
+    const m = /^LEN:(\d+)/.exec(dec.decode(u8));
     if (!m) return;
     getState.expected = parseInt(m[1], 10);
     if (getState.expected === 0) return finishGet();
@@ -396,18 +422,92 @@ function onNotify(ev) {
   if (getState.got >= getState.expected) finishGet();
 }
 function finishGet() {
-  const s = getState;
-  clearTimeout(s.timer);
+  const g = getState;
+  clearTimeout(g.timer);
   getState = null;
-  const all = new Uint8Array(s.got);
+  const all = new Uint8Array(g.got);
   let off = 0;
-  for (const c of s.chunks) { all.set(c, off); off += c.length; }
-  const text = dec.decode(all);                         // склеили все байты и только потом декодировали
-  if (s.slot === slot) { $("note").value = text; saveDraft(); updateCount(); }
-  else { try { localStorage.setItem(draftKey(s.slot), text); } catch (_) {} }
-  say("noteMsg", text ? "Заметка " + s.slot + " загружена с часов." : "Заметка " + s.slot + " на часах пуста.", "ok");
-  log("заметка " + s.slot + " получена (" + s.got + " байт)");
-  setTimeout(hideBar, 400);
+  for (const c of g.chunks) { all.set(c, off); off += c.length; }
+  setTimeout(hideBar, 300);
+  g.resolve(dec.decode(all));                          // склеили все байты и только потом декодировали
+}
+
+// Принять текст с часов: если на телефоне лежит другой несохранённый черновик - спросить, какой оставить.
+function reconcile(n, text) {
+  watchText[n] = text;
+  const draft = loadDraft(n);
+  let useWatch = true;
+  if (draft.trim() !== "" && draft.trim() !== text.trim()) {
+    useWatch = !confirm("Заметка " + n + ": на телефоне есть черновик, который отличается от текста на часах.\n\n" +
+                        "OK: оставить черновик (его можно отправить на часы).\nОтмена: взять текст с часов.");
+  }
+  if (useWatch) saveDraftFor(n, text);
+  if (n === slot) $("note").value = loadDraft(n);
+}
+async function loadAllNotes() {
+  say("noteMsg", "Загружаю заметки с часов...");
+  for (let n = 1; n <= 3; n++) {
+    try {
+      const text = await requestNote(n);
+      reconcile(n, text);
+      log("заметка " + n + " загружена (" + byteLen(text) + " байт)");
+    } catch (e) {
+      log("заметка " + n + " не загружена: " + e.message);
+      if (!connected) break;
+    }
+  }
+  say("noteMsg", connected ? "Заметки загружены с часов." : "", connected ? "ok" : "");
+  refreshNoteUI();
+}
+async function loadNote() {                            // кнопка "Загрузить с часов": текущая заметка, текст с часов главнее
+  say("noteMsg", "Запрос заметки " + slot + "...");
+  try {
+    const text = await requestNote(slot);
+    watchText[slot] = text;
+    saveDraftFor(slot, text);
+    $("note").value = text;
+    say("noteMsg", text ? "Заметка " + slot + " загружена с часов." : "Заметка " + slot + " на часах пуста.", "ok");
+  } catch (e) { say("noteMsg", "Загрузка прервана: " + e.message, "bad"); }
+  refreshNoteUI();
+}
+async function sendNote() {
+  const text = $("note").value.trim();
+  if (!text) return;
+  if (byteLen(text) > MAX_NOTE_BYTES) { say("noteMsg", "Слишком длинно: максимум " + MAX_NOTE_BYTES + " байт.", "bad"); return; }
+  const n = slot;
+  say("noteMsg", "Отправка заметки " + n + "...");
+  showBar(0);
+  try {
+    await sendMessage("TEXT:" + n + ":" + text, showBar);
+    log("заметка " + n + " отправлена (" + byteLen(text) + " байт)");
+    try {                                              // проверка: читаем обратно то, что реально записалось на часах
+      const back = await requestNote(n);
+      watchText[n] = back;
+      saveDraftFor(n, back);
+      if (n === slot) $("note").value = back;
+      say("noteMsg", "Заметка " + n + " отправлена и проверена: на часах " + byteLen(back) + " байт.", "ok");
+    } catch (_) {
+      watchText[n] = text;
+      say("noteMsg", "Заметка " + n + " отправлена (проверить чтением не удалось).", "ok");
+    }
+  } catch (e) {
+    log("передача заметки не завершена: " + e.message);
+    say("noteMsg", "Передача не завершена: " + e.message + ". На часах прежний текст, заметка помечена «!». Отправьте ещё раз.", "bad");
+  }
+  setTimeout(hideBar, 600);
+  refreshNoteUI();
+}
+async function deleteNote() {
+  if (!confirm("Очистить заметку " + slot + " на часах?")) return;
+  try {
+    await sendMessage("DEL:" + slot + ":");
+    watchText[slot] = "";
+    saveDraftFor(slot, "");
+    $("note").value = "";
+    say("noteMsg", "Заметка " + slot + " очищена на часах.", "ok");
+    log("заметка " + slot + " очищена");
+  } catch (e) { say("noteMsg", "Не удалось: " + e.message, "bad"); }
+  refreshNoteUI();
 }
 
 // ----------------------------- кнопки -----------------------------
@@ -417,24 +517,24 @@ $("btnTime").addEventListener("click", () => syncTime(false));
 $("btnSend").addEventListener("click", sendNote);
 $("btnLoad").addEventListener("click", loadNote);
 $("btnDel").addEventListener("click", deleteNote);
-$("note").addEventListener("input", () => { saveDraft(); updateCount(); });
+$("note").addEventListener("input", () => { saveDraft(); refreshNoteUI(); });
 document.querySelectorAll("#tabs .tab").forEach((b) => b.addEventListener("click", () => selectSlot(Number(b.dataset.slot))));
 
 $("btnGeo").addEventListener("click", async () => {
   say("weatherMsg", "Определяю местоположение...");
   try {
     const p = await geolocate();
+    p.name = await cityByCoords(p.lat, p.lon);
     savePlace(p);
-    $("city").value = "";
-    say("weatherMsg", "Местоположение определено. Нажмите «Отправить погоду».", "ok");
+    $("city").value = p.name;
+    say("weatherMsg", "Местоположение определено: " + p.name + ". Нажмите «Отправить погоду и прогноз».", "ok");
   } catch (e) { say("weatherMsg", e.message, "bad"); }
 });
 $("btnWeather").addEventListener("click", async () => {
   const name = $("city").value.trim();
   try {
-    let place = null;
-    if (name) { place = await geocode(name); place.name = name; savePlace(place); }
-    else place = loadPlace();
+    let place = loadPlace();
+    if (name && (!place || place.name !== name)) { place = await geocode(name); savePlace(place); }
     if (!place) { say("weatherMsg", "Введите город или нажмите «По GPS».", "bad"); return; }
     say("weatherMsg", "Получаю погоду...");
     await sendWeather(place, false);
@@ -443,7 +543,7 @@ $("btnWeather").addEventListener("click", async () => {
 
 (function init() {
   const p = loadPlace();
-  if (p && p.name && p.name !== "GPS") $("city").value = p.name;
+  if (p && p.name) $("city").value = p.name;
   $("note").value = loadDraft(1);
   setConnectedUI(false);
   if (!navigator.bluetooth) say("connMsg", "Web Bluetooth не поддерживается этим браузером. Используйте Chrome на Android или компьютере.", "bad");
