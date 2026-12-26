@@ -142,7 +142,9 @@
       <button class="danger" id="btnWfClr" disabled>Удалить все сети</button>
     </div>
     <div class="msg" id="wfMsg"></div>
-    <p class="muted">Сначала отправьте погоду: часы запомнят город. Потом на часах: Инструменты → Wi-Fi → Обновить.<br>Пароль идёт по Bluetooth без шифрования, вводите его дома.</p>
+    <div class="row"><button id="btnWfList" disabled>Показать сети на часах</button></div>
+    <div id="wfList"></div>
+    <p class="muted">Сначала отправьте погоду: часы запомнят город. Потом на часах: Сеть → Wi-Fi → Обновить.<br>Пароль идёт по Bluetooth без шифрования, вводите его дома.</p>
   </section>
 
   <section class="card">
@@ -241,7 +243,7 @@ function setConnectedUI(on) {
   connected = on;
   $("btnConnect").disabled = on;
   $("btnDisconnect").disabled = !on;
-  ["btnTime", "btnWeather", "btnLoad", "btnDel", "btnImgDel", "btnWfAdd", "btnWfClr"].forEach((id) => { $(id).disabled = !on; });
+  ["btnTime", "btnWeather", "btnLoad", "btnDel", "btnImgDel", "btnWfAdd", "btnWfClr", "btnWfList"].forEach((id) => { $(id).disabled = !on; });
   $("btnImg").disabled = !on || !imgSource;
   refreshNoteUI();
 }
@@ -430,12 +432,12 @@ function cancelGet(reason) {
   hideBar();
   g.reject(new Error(reason || "отменено"));
 }
-function requestNote(n) {
+function requestNote(n, cmd) {
   cancelGet();
   return new Promise((resolve, reject) => {
     getState = { slot: n, expected: -1, chunks: [], got: 0, timer: null, resolve, reject };
     getState.timer = setTimeout(() => cancelGet("нет ответа от часов"), 8000);
-    sendMessage("GET:" + n + ":").catch((e) => cancelGet(e.message));
+    sendMessage(cmd || ("GET:" + n + ":")).catch((e) => cancelGet(e.message));
   });
 }
 function onNotify(ev) {
@@ -641,6 +643,30 @@ $("btnWfAdd").addEventListener("click", () => {
   $("wfPass").value = "";
 });
 $("btnWfClr").addEventListener("click", () => { if (confirm("Удалить все сети на часах?")) sendWifi("WIFI:CLR", "Удалено."); });
+
+async function showWifiList() {
+  const box = $("wfList");
+  try {
+    const text = await requestNote(0, "WLIST");
+    hideBar();
+    box.textContent = "";
+    const rows = text.split("\n").filter((r) => r.length > 2);
+    if (!rows.length) box.textContent = "На часах нет сохранённых сетей.";
+    for (const r of rows) {
+      const name = r.slice(2);                        // название вставляется только как текст
+      const line = document.createElement("p"), del = document.createElement("button");
+      line.textContent = name + (r[0] === "1" ? "  (последняя удачная) " : " ");
+      del.type = "button"; del.textContent = "Удалить";
+      del.addEventListener("click", async () => {
+        if (!confirm("Удалить сеть «" + name + "»?")) return;
+        await sendWifi("WIFI:DEL\n" + name + "\n.", "Удалено.");
+        setTimeout(showWifiList, 500);
+      });
+      line.appendChild(del); box.appendChild(line);
+    }
+  } catch (e) { say("wfMsg", "Не удалось получить список: " + e.message, "bad"); }
+}
+$("btnWfList").addEventListener("click", showWifiList);
 
 // ----------------------------- кнопки -----------------------------
 $("btnConnect").addEventListener("click", connect);
